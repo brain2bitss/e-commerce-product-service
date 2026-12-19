@@ -47,6 +47,7 @@ public class ProductService {
     private final ProductPriceHistoryRepository priceHistoryRepository;
     private final ProductCacheService cacheService;
     private final TextSanitizer textSanitizer;
+    private final OutboxEventService outboxEventService;
 
     @Transactional(readOnly = true)
     public List<ProductResponse> findAll() {
@@ -197,6 +198,7 @@ public class ProductService {
 
         ProductResponse response = toResponse(savedProduct);
         cacheService.clearMiss(savedProduct.getId(), savedProduct.getSlug());
+        outboxEventService.enqueue("PRODUCT", String.valueOf(savedProduct.getId()), "PRODUCT_CREATED", response);
         return response;
     }
 
@@ -278,6 +280,7 @@ public class ProductService {
         Product updated = productRepository.save(product);
         ProductResponse response = toResponse(updated);
         cacheService.evictProduct(updated.getId(), updated.getSlug(), previousSlug);
+        outboxEventService.enqueue("PRODUCT", String.valueOf(updated.getId()), "PRODUCT_UPDATED", response);
         return response;
     }
 
@@ -299,6 +302,7 @@ public class ProductService {
 
         productRepository.save(product);
         cacheService.evictProduct(product.getId(), product.getSlug(), null);
+        outboxEventService.enqueue("PRODUCT", String.valueOf(product.getId()), "PRODUCT_DELETED", product.getId());
     }
 
     private Category findActiveCategory(Long categoryId) {

@@ -3,6 +3,7 @@ package com.example.product_service.service;
 import com.example.product_service.config.CacheProperties;
 import com.example.product_service.exception.ProductNotFoundException;
 import com.example.product_service.web.dto.ProductResponse;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
@@ -32,6 +33,7 @@ public class ProductCacheService {
     @Qualifier("cacheObjectMapper")
     private final JsonMapper cacheObjectMapper;
     private final CacheProperties properties;
+    private final MeterRegistry meterRegistry;
 
     public ProductResponse getByIdWithCache(Long id, Supplier<ProductResponse> dbLoader) {
         return getWithCache(
@@ -114,14 +116,17 @@ public class ProductCacheService {
         try {
             String cached = redisTemplate.opsForValue().get(dataKey);
             if (cached != null) {
+                meterRegistry.counter("product_cache_hits").increment();
                 return cacheObjectMapper.readValue(cached, ProductResponse.class);
             }
             if (MISS_SENTINEL.equals(redisTemplate.opsForValue().get(missKey))) {
+                meterRegistry.counter("product_cache_negative_hits").increment();
                 throw new ProductNotFoundException("Product not found (cached miss): " + lockSuffix);
             }
         } catch (ProductNotFoundException ex) {
             throw ex;
         } catch (Exception ex) {
+            meterRegistry.counter("product_cache_fallback").increment();
             log.warn("Redis read failed for key={}, falling back to DB: {}", dataKey, ex.getMessage());
         }
 
@@ -132,11 +137,13 @@ public class ProductCacheService {
         if (!acquired) {
             ProductResponse polled = pollCacheBriefly(dataKey);
             if (polled != null) {
+                meterRegistry.counter("product_cache_hits").increment();
                 return polled;
             }
         }
 
         try {
+            meterRegistry.counter("product_cache_misses").increment();
             ProductResponse loaded = dbLoader.get();
             putProduct(loaded);
             return loaded;
