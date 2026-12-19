@@ -46,6 +46,7 @@ public class ProductService {
     private final ProductVariantRepository variantRepository;
     private final ProductPriceHistoryRepository priceHistoryRepository;
     private final ProductCacheService cacheService;
+    private final TextSanitizer textSanitizer;
 
     @Transactional(readOnly = true)
     public List<ProductResponse> findAll() {
@@ -172,7 +173,7 @@ public class ProductService {
         product.setName(request.name().trim());
         product.setSlug(normalizedSlug);
         product.setBrand(request.brand() != null ? request.brand().trim() : null);
-        product.setDescription(request.description());
+        product.setDescription(textSanitizer.sanitizePlainDescription(request.description()));
         product.setStatus(request.status() != null ? request.status() : ProductStatus.DRAFT);
 
         Product savedProduct = productRepository.save(product);
@@ -269,7 +270,7 @@ public class ProductService {
         product.setName(request.name().trim());
         product.setSlug(normalizedSlug);
         product.setBrand(request.brand() != null ? request.brand().trim() : null);
-        product.setDescription(request.description());
+        product.setDescription(textSanitizer.sanitizePlainDescription(request.description()));
         if (request.status() != null) {
             product.setStatus(request.status());
         }

@@ -1,6 +1,7 @@
 package com.example.product_service.web;
 
 import com.example.product_service.domain.ProductStatus;
+import com.example.product_service.service.IdempotencyService;
 import com.example.product_service.service.ProductService;
 import com.example.product_service.web.dto.KeysetPageResponse;
 import com.example.product_service.web.dto.ProductRequest;
@@ -17,6 +18,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -27,6 +29,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class ProductController {
 
     private final ProductService productService;
+    private final IdempotencyService idempotencyService;
 
     @GetMapping
     public ResponseEntity<List<ProductResponse>> list() {
@@ -50,10 +53,24 @@ public class ProductController {
     }
 
     @PostMapping
-    public ResponseEntity<ProductResponse> create(@Valid @RequestBody ProductRequest request) {
-        ProductResponse created = productService.create(request);
-        URI location = URI.create("/api/v1/products/" + created.id());
-        return ResponseEntity.created(location).body(created);
+    public ResponseEntity<ProductResponse> create(
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @Valid @RequestBody ProductRequest request
+    ) {
+        var result = idempotencyService.execute(
+                idempotencyKey,
+                "POST",
+                "/api/v1/products",
+                request,
+                ProductResponse.class,
+                201,
+                () -> productService.create(request)
+        );
+        if (result.replayed()) {
+            return ResponseEntity.status(result.statusCode()).body(result.body());
+        }
+        URI location = URI.create("/api/v1/products/" + result.body().id());
+        return ResponseEntity.created(location).body(result.body());
     }
 
     @GetMapping("/{id}")
@@ -69,9 +86,19 @@ public class ProductController {
     @PutMapping("/{id}")
     public ResponseEntity<ProductResponse> update(
             @PathVariable Long id,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
             @Valid @RequestBody ProductRequest request
     ) {
-        return ResponseEntity.ok(productService.update(id, request));
+        var result = idempotencyService.execute(
+                idempotencyKey,
+                "PUT",
+                "/api/v1/products/" + id,
+                request,
+                ProductResponse.class,
+                200,
+                () -> productService.update(id, request)
+        );
+        return ResponseEntity.status(result.statusCode()).body(result.body());
     }
 
     @DeleteMapping("/{id}")

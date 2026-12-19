@@ -10,6 +10,7 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Supplier;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
@@ -28,6 +29,7 @@ public class ProductCacheService {
     );
 
     private final StringRedisTemplate redisTemplate;
+    @Qualifier("cacheObjectMapper")
     private final JsonMapper cacheObjectMapper;
     private final CacheProperties properties;
 
