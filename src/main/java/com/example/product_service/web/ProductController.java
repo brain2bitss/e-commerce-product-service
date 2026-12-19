@@ -1,9 +1,12 @@
 package com.example.product_service.web;
 
+import com.example.product_service.domain.ProductStatus;
 import com.example.product_service.service.ProductService;
+import com.example.product_service.web.dto.KeysetPageResponse;
 import com.example.product_service.web.dto.ProductRequest;
 import com.example.product_service.web.dto.ProductResponse;
 import jakarta.validation.Valid;
+import java.math.BigDecimal;
 import java.net.URI;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
@@ -15,6 +18,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -27,6 +31,22 @@ public class ProductController {
     @GetMapping
     public ResponseEntity<List<ProductResponse>> list() {
         return ResponseEntity.ok(productService.findAll());
+    }
+
+    @GetMapping("/search")
+    public ResponseEntity<KeysetPageResponse<ProductResponse>> search(
+            @RequestParam(required = false) Long afterId,
+            @RequestParam(defaultValue = "20") int size,
+            @RequestParam(required = false) Long categoryId,
+            @RequestParam(required = false) String brand,
+            @RequestParam(required = false) ProductStatus status,
+            @RequestParam(required = false) String q,
+            @RequestParam(required = false) BigDecimal minPrice,
+            @RequestParam(required = false) BigDecimal maxPrice
+    ) {
+        return ResponseEntity.ok(
+                productService.searchKeyset(afterId, size, categoryId, brand, status, q, minPrice, maxPrice)
+        );
     }
 
     @PostMapping

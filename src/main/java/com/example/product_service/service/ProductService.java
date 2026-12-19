@@ -11,7 +11,9 @@ import com.example.product_service.exception.ProductNotFoundException;
 import com.example.product_service.repository.CategoryRepository;
 import com.example.product_service.repository.ProductPriceHistoryRepository;
 import com.example.product_service.repository.ProductRepository;
+import com.example.product_service.repository.ProductSpecifications;
 import com.example.product_service.repository.ProductVariantRepository;
+import com.example.product_service.web.dto.KeysetPageResponse;
 import com.example.product_service.web.dto.ProductRequest;
 import com.example.product_service.web.dto.ProductResponse;
 import com.example.product_service.web.dto.VariantRequest;
@@ -27,6 +29,9 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -40,6 +45,7 @@ public class ProductService {
     private final CategoryRepository categoryRepository;
     private final ProductVariantRepository variantRepository;
     private final ProductPriceHistoryRepository priceHistoryRepository;
+    private final ProductCacheService cacheService;
 
     @Transactional(readOnly = true)
     public List<ProductResponse> findAll() {
@@ -49,17 +55,99 @@ public class ProductService {
     }
 
     @Transactional(readOnly = true)
+    public KeysetPageResponse<ProductResponse> searchKeyset(
+            Long afterId,
+            int size,
+            Long categoryId,
+            String brand,
+            ProductStatus status,
+            String q,
+            BigDecimal minPrice,
+            BigDecimal maxPrice
+    ) {
+        int safeSize = Math.min(Math.max(size, 1), 100);
+
+        Specification<Product> spec = Specification.where(ProductSpecifications.isActive())
+                .and(ProductSpecifications.afterCursor(afterId))
+                .and(ProductSpecifications.hasCategoryId(categoryId))
+                .and(ProductSpecifications.hasBrand(brand))
+                .and(ProductSpecifications.hasStatus(status))
+                .and(ProductSpecifications.keywordMatches(q))
+                .and(ProductSpecifications.priceBetween(minPrice, maxPrice));
+
+        List<Product> fetched = productRepository.findAll(
+                spec,
+                PageRequest.of(0, safeSize + 1, Sort.by(Sort.Direction.ASC, "id"))
+        ).getContent();
+
+        boolean hasMore = fetched.size() > safeSize;
+        List<Product> pageItems = hasMore ? fetched.subList(0, safeSize) : fetched;
+
+        if (pageItems.isEmpty()) {
+            return new KeysetPageResponse<>(List.of(), null, false);
+        }
+
+        List<Long> productIds = pageItems.stream().map(Product::getId).toList();
+        Map<Long, List<ProductVariant>> variantsByProductId = variantRepository
+                .findByProductIdInAndDeletedFalse(productIds)
+                .stream()
+                .collect(Collectors.groupingBy(v -> v.getProduct().getId()));
+
+        List<ProductResponse> responses = pageItems.stream()
+                .map(p -> toResponseWithVariants(p, variantsByProductId.getOrDefault(p.getId(), List.of())))
+                .toList();
+
+        Long nextCursor = hasMore ? pageItems.get(pageItems.size() - 1).getId() : null;
+        return new KeysetPageResponse<>(responses, nextCursor, hasMore);
+    }
+
+    private ProductResponse toResponseWithVariants(Product product, List<ProductVariant> variants) {
+        List<VariantResponse> variantResponses = variants.stream()
+                .map(v -> new VariantResponse(
+                        v.getId(),
+                        v.getSkuCode(),
+                        v.getPrice(),
+                        v.getCurrency(),
+                        v.getStockQuantity(),
+                        v.getAttributes(),
+                        v.getVersion(),
+                        v.getCreatedAt(),
+                        v.getUpdatedAt()
+                ))
+                .toList();
+
+        return new ProductResponse(
+                product.getId(),
+                product.getCategory().getId(),
+                product.getCategory().getName(),
+                product.getName(),
+                product.getSlug(),
+                product.getBrand(),
+                product.getDescription(),
+                product.getStatus(),
+                variantResponses,
+                product.getVersion(),
+                product.getCreatedAt(),
+                product.getUpdatedAt()
+        );
+    }
+
+    @Transactional(readOnly = true)
     public ProductResponse getById(Long id) {
-        Product product = productRepository.findActiveByIdWithDetails(id)
-                .orElseThrow(() -> new ProductNotFoundException("Product not found with id: " + id));
-        return toResponse(product);
+        return cacheService.getByIdWithCache(id, () -> {
+            Product product = productRepository.findActiveByIdWithDetails(id)
+                    .orElseThrow(() -> new ProductNotFoundException("Product not found with id: " + id));
+            return toResponse(product);
+        });
     }
 
     @Transactional(readOnly = true)
     public ProductResponse getBySlug(String slug) {
-        Product product = productRepository.findActiveBySlugWithDetails(slug)
-                .orElseThrow(() -> new ProductNotFoundException("Product not found with slug: " + slug));
-        return toResponse(product);
+        return cacheService.getBySlugWithCache(slug, () -> {
+            Product product = productRepository.findActiveBySlugWithDetails(slug)
+                    .orElseThrow(() -> new ProductNotFoundException("Product not found with slug: " + slug));
+            return toResponse(product);
+        });
     }
 
     @Transactional
@@ -106,7 +194,9 @@ public class ProductService {
             recordPriceHistory(savedVariant, BigDecimal.ZERO, price, currency, "system:create");
         }
 
-        return toResponse(savedProduct);
+        ProductResponse response = toResponse(savedProduct);
+        cacheService.clearMiss(savedProduct.getId(), savedProduct.getSlug());
+        return response;
     }
 
     @Transactional
@@ -174,6 +264,7 @@ public class ProductService {
             }
         }
 
+        String previousSlug = product.getSlug();
         product.setCategory(category);
         product.setName(request.name().trim());
         product.setSlug(normalizedSlug);
@@ -184,7 +275,9 @@ public class ProductService {
         }
 
         Product updated = productRepository.save(product);
-        return toResponse(updated);
+        ProductResponse response = toResponse(updated);
+        cacheService.evictProduct(updated.getId(), updated.getSlug(), previousSlug);
+        return response;
     }
 
     @Transactional
@@ -204,6 +297,7 @@ public class ProductService {
         }
 
         productRepository.save(product);
+        cacheService.evictProduct(product.getId(), product.getSlug(), null);
     }
 
     private Category findActiveCategory(Long categoryId) {
